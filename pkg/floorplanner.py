@@ -4,6 +4,7 @@
 import functools
 import json
 import os
+import shutil
 #import re
 import sys
 sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'lib'))
@@ -144,14 +145,14 @@ class FloorplannerAPIHandler(APIHandler):
             
         except Exception as ex:
             print("Error! Failed to open settings database: " + str(ex))
-            self.close_proxy()
+            return
         
         if not config:
             print("Error loading config from database")
             return
 
         if 'Per browser settings' in config:
-            self.per_browser_settings = bool(config['Per device settings'])
+            self.per_browser_settings = bool(config['Per browser settings'])
             if self.DEBUG:
                 print("-Per device settings preference was in config: " + str(self.per_browser_settings))
 
@@ -171,8 +172,9 @@ class FloorplannerAPIHandler(APIHandler):
 
         try:
             
-            lpstat_output = run_command("lpstat -v")
-            if 'No destinations added' in lpstat_output:
+            # The output is translated by default, and is empty if cups is not installed
+            lpstat_output = str(run_command("LC_ALL=C lpstat -v"))
+            if not 'device for ' in lpstat_output:
                 if self.DEBUG:
                     print("No network printers connected")
                 
@@ -181,7 +183,7 @@ class FloorplannerAPIHandler(APIHandler):
                 if os.path.isdir(self.external_picture_drop_dir):
                     if self.DEBUG:
                         print("privacy manager photo drop-off dir existed")
-                    bluetooth_printer_check = run_command('sudo bluetoothctl devices Paired')
+                    bluetooth_printer_check = str(run_command('sudo bluetoothctl devices Paired'))
                     if self.DEBUG:
                         print("bluetooth_printer_check: " + str(bluetooth_printer_check))
                     if 'peripage' in bluetooth_printer_check.lower():
@@ -233,6 +235,7 @@ class FloorplannerAPIHandler(APIHandler):
                     #print("request.body: " + str(type(request.body)));
                         
                     try:
+                        state = False
                         if 'visible_things' in request.body:
                             self.persistent_data['visible_things'] = request.body['visible_things']
                             
@@ -242,7 +245,7 @@ class FloorplannerAPIHandler(APIHandler):
                         if 'settings' in request.body:
                             self.persistent_data['settings'] = request.body['settings']
                     
-                        self.save_persistent_data()
+                        state = self.save_persistent_data()
                     
                     except Exception as ex:
                         if self.DEBUG:
@@ -252,6 +255,7 @@ class FloorplannerAPIHandler(APIHandler):
                       status=200,
                       content_type='application/json',
                       content=json.dumps({
+                                        'state':state,
                                         'action':action,
                                         'debug':self.DEBUG,
                                         'visible_things':self.persistent_data['visible_things'],
@@ -280,8 +284,7 @@ class FloorplannerAPIHandler(APIHandler):
                         if 'settings' in request.body:
                             self.persistent_data['settings'] = request.body['settings']
                     
-                        self.save_persistent_data()
-                        state = True
+                        state = self.save_persistent_data()
                     
                     except Exception as ex:
                         if self.DEBUG:
@@ -311,39 +314,48 @@ class FloorplannerAPIHandler(APIHandler):
                             
                             #print("self.printable_file_path: " + str(self.printable_file_path))
                             
-                            with open(self.printable_file_path, 'w+') as f:
+                            if isinstance(request.body['svg'], str):
                                 
-                                if isinstance(request.body['svg'], str):
-                                    
+                                with open(self.printable_file_path, 'w', encoding='utf-8') as f:
                                     f.write(request.body['svg'])
+                                # The file has to be closed before it is printed, otherwise part of it may be missing
+                                if self.DEBUG:
+                                    print("saved svg data to file: " + str(self.printable_file_path))
+                                
+                                if self.cups_printer_available:
+                                    print_command = ['lp', '-o', 'printer-error-policy=abort-job', str(self.printable_file_path)]
                                     if self.DEBUG:
-                                        print("saved svg data to file: " + str(self.printable_file_path))
-                                    
-                                    if self.cups_printer_available:
-                                        print_command = 'lp -o printer-error-policy=abort-job ' + str(self.printable_file_path)
-                                        if self.DEBUG:
-                                            print("printing using cups. Print command: \n" + str(print_command))
-                                        os.system(print_command)
+                                        print("printing using cups. Print command: \n" + str(print_command))
+                                    print_result = subprocess.run(print_command, timeout=30)
+                                    if print_result.returncode == 0:
                                         state = "Floorplan image sent to (network) printer"
-                                        
-                                    elif self.peripage_printer_available:
-                                        if os.path.isdir(self.external_picture_drop_dir):
-                                            to_filename = os.path.join(self.external_picture_drop_dir, str(request.body['filename']))
-                                            copy_command = 'mv -n ' + str(from_filename) + ' ' + str(to_filename)
-                                            if self.DEBUG:
-                                                print("move command: " + str(copy_command))
-                                            os.system(copy_command)
-                                            state = "Floorplan sent to bluetooth printer"
-                                            # TODO: can it even print SVG files?
-                                        else:
-                                            if self.DEBUG:
-                                                print("photo drop dir (no longer) exists?")
-                                            state = 'peripage printer drop off directory did not exist'
-                        
                                     else:
-                                        state = 'No printer available?'
+                                        state = "Printing failed"
+                                    
+                                elif self.peripage_printer_available:
+                                    if os.path.isdir(self.external_picture_drop_dir):
+                                        # Only use the filename part, so that the file always ends up in the drop-off directory
+                                        filename = os.path.basename(str(request.body.get('filename', 'floorplan.svg')))
+                                        if filename in ('', '.', '..'):
+                                            filename = 'floorplan.svg'
+                                        to_filename = os.path.join(self.external_picture_drop_dir, filename)
+                                        if self.DEBUG:
+                                            print("moving to: " + str(to_filename))
+                                        if os.path.exists(to_filename):
+                                            state = "That floorplan is already waiting to be printed"
+                                        else:
+                                            shutil.move(str(self.printable_file_path), to_filename)
+                                            state = "Floorplan sent to bluetooth printer"
+                                        # TODO: can it even print SVG files?
+                                    else:
+                                        if self.DEBUG:
+                                            print("photo drop dir (no longer) exists?")
+                                        state = 'peripage printer drop off directory did not exist'
+                    
                                 else:
-                                    state = 'SVG data was not a string?'
+                                    state = 'No printer available?'
+                            else:
+                                state = 'SVG data was not a string?'
                                         
                                         
                         else:
@@ -416,16 +428,18 @@ class FloorplannerAPIHandler(APIHandler):
             print("Saving to persistence data store")
 
         try:
-            if not os.path.isfile(self.persistence_file_path):
-                open(self.persistence_file_path, 'a').close()
+            persistence_dir = os.path.dirname(self.persistence_file_path)
+            if not os.path.isdir(persistence_dir):
+                os.makedirs(persistence_dir, exist_ok=True)
                 if self.DEBUG:
-                    print("Created an empty persistence file")
-            else:
-                if self.DEBUG:
-                    print("Persistence file existed. Will try to save to it.")
+                    print("Created persistence directory: " + str(persistence_dir))
 
             try:
-                json.dump( self.persistent_data, open( self.persistence_file_path, 'w+' ) )
+                # Write to a temporary file first, so that a failed save can never damage the existing data
+                temporary_path = str(self.persistence_file_path) + '.tmp'
+                with open(temporary_path, 'w') as f:
+                    json.dump(self.persistent_data, f)
+                os.replace(temporary_path, self.persistence_file_path)
                 return True
             except Exception as ex:
                 print("Error saving to persistence file: " + str(ex))
@@ -455,3 +469,5 @@ def run_command(cmd, timeout_seconds=20):
 
     except Exception as e:
         print("Error running command: "  + str(e))
+    
+    return ''

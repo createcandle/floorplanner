@@ -293,7 +293,15 @@
 			var skip_first_save_to_floorplans = true; // quick hacky fix which allows users to view a floorplan without immediately losing their edit history.
 
             if (localStorage.getItem('extension-floorplanner-settings') != null) {
-                settings = JSON.parse(localStorage.getItem('extension-floorplanner-settings'));
+                try{
+                    const stored_settings = JSON.parse(localStorage.getItem('extension-floorplanner-settings'));
+                    if(typeof stored_settings == 'object' && stored_settings != null){
+                        settings = Object.assign(settings, stored_settings);
+                    }
+                }
+                catch(e){
+                    console.error("floorplanner: could not load settings: ", e);
+                }
                 load_floorplanner_settings();
             }
 
@@ -434,6 +442,8 @@
 			let helpConstruc;
 			let lineconstruc, helpConstrucEnd,wallEndConstruc,eq,lengthTemp,wallSelect,wallListObj,wallListRun,Rooms,equation1,equation2,equation3,equationFollowers,equationsObj,cross;
 			let nodeMove;
+			let labelMeasure;
+			let globalArea = 0;
 			
 			
 
@@ -906,8 +916,10 @@
 			      return Math.abs(roughArea.toFixed(digit));
 			    },
 
-			    perimeterRoom: function (coords, digit = 2) {
+			    perimeterRoom: function (vertex, coords, digit = 2) {
 			      var vertexArray = coords;
+			      var i;
+			      var added;
 			      var roughRoom = 0;
 			      for (i = 0; i < vertexArray.length-1; i++) {
 			        added = qSVG.measure(vertex[vertexArray[i]], vertex[vertexArray[i+1]]);
@@ -1669,7 +1681,7 @@
 
                 invisibleWall: function(wallToInvisble = false) {
                     if (!wallToInvisble) wallToInvisble = binder.wall;
-                    var objWall = floorplanEditor.objFromWall(wallBind);
+                    var objWall = floorplanEditor.objFromWall(wallToInvisble);
                     if (objWall.length == 0) {
                         wallToInvisble.type = "separate";
                         wallToInvisble.backUp = wallToInvisble.thick;
@@ -1815,6 +1827,8 @@
                     var wallDistance = Infinity;
                     var wallSelected = {};
                     var result;
+                    var result1;
+                    var result2;
                     if (WALLS.length == 0) return false;
                     for (var e = 0; e < WALLS.length; e++) {
                         var eq1 = qSVG.createEquation(WALLS[e].coords[0].x, WALLS[e].coords[0].y, WALLS[e].coords[3].x, WALLS[e].coords[3].y);
@@ -2331,7 +2345,7 @@
                 },
 
                 roomMaker: function(Rooms) {
-                    let globalArea = 0;
+                    globalArea = 0;
                     var oldVertexNumber = [];
                     if (Rooms.polygons.length == 0) ROOM = [];
                     for (var pp = 0; pp < Rooms.polygons.length; pp++) {
@@ -2441,7 +2455,7 @@
                         }
                         qSVG.create('boxRoom', 'path', {
                             d: pathCreate,
-                            fill: 'url(#' + ROOM[rr].color + ')',
+                            fill: 'url(#' + room_color_id(ROOM[rr].color) + ')',
                             'fill-opacity': 1,
                             stroke: 'none',
                             'fill-rule': 'evenodd',
@@ -2458,12 +2472,16 @@
                         });
 
                         var centroid = qSVG.polygonVisualCenter(ROOM[rr]);
+                        if (typeof centroid == 'undefined') {
+                            // very small or thin rooms can fall in between the sample points
+                            centroid = {x: pathSurface[0].x, y: pathSurface[0].y};
+                        }
 
                         if (ROOM[rr].name != '') {
                             var styled = {
                                 color: '#343938'
                             };
-                            if (ROOM[rr].color == 'gradientBlack' || ROOM[rr].color == 'gradientBlue') styled.color = 'white';
+                            if (['extension-floorplanner-gradientBlack', 'extension-floorplanner-gradientBlue'].includes(room_color_id(ROOM[rr].color))) styled.color = 'white';
                             qSVG.textOnDiv(ROOM[rr].name, centroid, styled, 'extension-floorplanner-boxArea');
                         }
 
@@ -2478,7 +2496,7 @@
                             styled.fontWeight = 'bold';
                             area = ROOM[rr].surface + ' m²';
                         }
-                        if (ROOM[rr].color == 'gradientBlack' || ROOM[rr].color == 'gradientBlue') styled.color = 'white';
+                        if (['extension-floorplanner-gradientBlack', 'extension-floorplanner-gradientBlue'].includes(room_color_id(ROOM[rr].color))) styled.color = 'white';
                         if (ROOM[rr].showSurface) qSVG.textOnDiv(area, centroid, styled, 'extension-floorplanner-boxArea');
                     }
                     if (globalArea <= 0) {
@@ -2745,7 +2763,7 @@
             });
 
             document.getElementById('extension-floorplanner-save-to-floorplans').addEventListener("click", function(event) {
-                save_to_floorplans();
+                save_to_floorplans(true);
             });
 
             document.getElementById('extension-floorplanner-save-as-button').addEventListener("click", function(event) {
@@ -2764,13 +2782,13 @@
                 delete_floorplan();
             });
 
-            document.getElementById('extension-floorplanner-start-fullscreen-button').addEventListener("click", function(event) {
+            document.getElementById('extension-floorplanner-full_mode').addEventListener("click", function(event) {
                 fullscreen();
                 this.style.display = 'none';
                 document.querySelector('#extension-floorplanner-nofull_mode').style.display = 'block';
             });
 
-            document.getElementById('extension-floorplanner-exit-fullscreen-button').addEventListener("click", function(event) {
+            document.getElementById('extension-floorplanner-nofull_mode').addEventListener("click", function(event) {
                 outFullscreen();
                 this.style.display = 'none';
                 document.querySelector('#extension-floorplanner-full_mode').style.display = 'block';
@@ -2998,6 +3016,9 @@
                 // ******************************        KEYPRESS on KEYBOARD          *********************************
                 // *****************************************************************************************************
                 document.addEventListener("keydown", (event) => {
+                    if (event.target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(event.target.tagName)) {
+                        return; // the user is typing
+                    }
                     if (mode != "text_mode") {
                         if (event.keyCode == '37') {
                             //LEFT
@@ -3151,7 +3172,7 @@
                                 }
                             }
                             if (binder.family == 'stick') {
-                                pos = floorplanEditor.stickOnWall(snap);
+                                let pos = floorplanEditor.stickOnWall(snap);
                                 binder.oldX = pos.x;
                                 binder.oldY = pos.y;
                                 var angleWall = qSVG.angleDeg(pos.wall.start.x, pos.wall.start.y, pos.wall.end.x, pos.wall.end.y);
@@ -3205,7 +3226,7 @@
                     //console.log("distance_mode");
                     snap = calcul_snap(event, grid_snap);
                     if (typeof(binder) == 'undefined') {
-                        let cross = qSVG.create("boxbind", "path", {
+                        cross = qSVG.create("boxbind", "path", {
                             d: "M-3000,0 L3000,0 M0,-3000 L0,3000",
                             "stroke-width": 0.5,
                             "stroke-opacity": "0.8",
@@ -3216,7 +3237,7 @@
                             x: 0,
                             y: 0
                         }, 0, 0, 0, "normal", 0, "");
-                        let labelMeasure = qSVG.create("none", "text", {
+                        labelMeasure = qSVG.create("none", "text", {
                             x: 0,
                             y: -10,
                             'font-size': '1.2em',
@@ -4252,7 +4273,7 @@
                             } else {
                                 objTarget.graph.remove();
                                 //delete objTarget;
-                                OBJDATA.splice(wall.indexObj, 1);
+                                OBJDATA.splice(OBJDATA.indexOf(objTarget), 1);
                                 wallListObj.splice(k, 1);
                             }
                         }
@@ -4345,6 +4366,8 @@
                                         if (equationFollowers[i].wall.child == null) {
                                             WALLS.splice(WALLS.indexOf(equationFollowers[i].wall), 1);
                                             equationFollowers.splice(i, 1);
+                                            i--;
+                                            continue;
                                         }
                                     }
                                 }
@@ -4354,6 +4377,8 @@
                                         if (equationFollowers[i].wall.parent == null) {
                                             WALLS.splice(WALLS.indexOf(equationFollowers[i].wall), 1);
                                             equationFollowers.splice(i, 1);
+                                            i--;
+                                            continue;
                                         }
                                     }
                                 }
@@ -4969,7 +4994,7 @@
                 //**************************************************************************
                 //**************        OBJECT   MODE **************************************
                 //**************************************************************************
-                if (mode == 'object_mode') {
+                if (mode == 'object_mode' && typeof binder != 'undefined') {
                     //console.log("mouse_up: in object_mode. this fixates a binder as an object in OBJDATA.  binder:", binder);
                     if (typeof binder.graph != 'undefined' && typeof binder.type != 'undefined') {
 
@@ -5117,14 +5142,10 @@
                     if (typeof ROOM[binder.id] != 'undefined' && typeof ROOM[binder.id].surface != 'undefined' && ROOM[binder.id].surface != '') document.querySelector('#extension-floorplanner-roomSurface').value = ROOM[binder.id].surface;
                     else document.querySelector('#extension-floorplanner-roomSurface').value = '';
                     document.querySelector('#extension-floorplanner-seeArea').checked = ROOM[binder.id].showSurface;
-                    document.querySelector('#extension-floorplanner-roomBackground').value = ROOM[binder.id].color;
+                    document.querySelector('#extension-floorplanner-roomBackground').value = room_color_id(ROOM[binder.id].color).replace('extension-floorplanner-', '');
                     var roomName = ROOM[binder.id].name;
-                    document.querySelector('#extension-floorplanner-roomLabel').value = roomName;
-                    if (ROOM[binder.id].name != '') {
-                        document.querySelector('#extension-floorplanner-roomName').innerHTML = roomName + ' <span class="extension-floorplanner-caret"></span>';
-                    } else {
-                        document.querySelector('#extension-floorplanner-roomName').innerHTML = 'None <span class="extension-floorplanner-caret"></span>';
-                    }
+                    const room_label_el = document.querySelector('#extension-floorplanner-roomLabel');
+                    room_label_el.selectedIndex = Math.max(0, Array.from(room_label_el.options).findIndex((option) => option.text.trim() == roomName));
 
                     var actionToDo = ROOM[binder.id].action;
                     document.querySelector('#extension-floorplanner-' + actionToDo + 'Action').checked = true;
@@ -5508,10 +5529,16 @@
 
                     let new_floorplan_name = document.getElementById('extension-floorplanner-modal-new-floorplan-name-input').value;
 					document.getElementById('extension-floorplanner-modal-new-floorplan-name-input').value = '';
+                    if (new_floorplan_name != '' && typeof floorplans[new_floorplan_name] != 'undefined') {
+                        if (!confirm("There already is a floorplan with that name. Do you want to replace it?")) {
+                            return
+                        }
+                    }
                     if (new_floorplan_name != '') {
                         clear_floorplan(true,true);
                         current_filename = new_floorplan_name;
                         localStorage.setItem('extension-floorplanner-current-filename', JSON.stringify(new_floorplan_name));
+                        document.getElementById('extension-floorplanner-current-filename').textContent = new_floorplan_name;
                         document.getElementById('extension-floorplanner-newFileModal').style.display = 'none';
 
                     } else if (boot !== "recovery") {
@@ -5791,7 +5818,7 @@
                     localStorage.setItem('extension-floorplanner-history', JSON.stringify(HISTORY));
                     floorplanLoad(0);
                     floorplanSave();
-                    save_to_floorplans();
+                    save_to_floorplans(true);
                 } else if (boot === "newL") {
                     if (localStorage.getItem('extension-floorplanner-history')) localStorage.removeItem('extension-floorplanner-history');
                     HISTORY.push({
@@ -6154,10 +6181,10 @@
                     localStorage.setItem('extension-floorplanner-history', JSON.stringify(HISTORY));
                     floorplanLoad(0);
                     floorplanSave();
-                    save_to_floorplans();
+                    save_to_floorplans(true);
                 } else if (boot !== "recovery") {
                     floorplanSave();
-                    save_to_floorplans();
+                    save_to_floorplans(true);
                 } else {
                     /*
                     WALLS = [];
@@ -6178,10 +6205,10 @@
             });
 
             document.getElementById('extension-floorplanner-redo').addEventListener("click", function() {
-                floorplanner_undo();
+                floorplanner_redo();
             });
 
-            function floorplanner_undo() {
+            function floorplanner_redo() {
                 //console.log("in floorplanner undo. HISTORY.index ?<? HISTORY.length", HISTORY.index, HISTORY.length);
                 if (HISTORY.index < HISTORY.length) {
                     floorplanLoad(HISTORY.index);
@@ -6194,10 +6221,10 @@
             }
 
             document.getElementById('extension-floorplanner-undo').addEventListener("click", function() {
-                floorplanner_redo();
+                floorplanner_undo();
             });
 
-            function floorplanner_redo() {
+            function floorplanner_undo() {
                 if (HISTORY.index > 0) {
                     document.querySelector('#extension-floorplanner-undo').classList.remove('extension-floorplanner-disabled');
                     if (HISTORY.index - 1 > 0) {
@@ -6268,6 +6295,7 @@
 
                 if (HISTORY.length > 10) {
                     HISTORY = HISTORY.slice(-10);
+                    HISTORY.index = HISTORY.length - 1; // slice() returns a new array without the index attribute
                 }
 
                 localStorage.setItem('extension-floorplanner-history', JSON.stringify(HISTORY));
@@ -6356,7 +6384,7 @@
 	                        let obj = new floorplanEditor.obj2D(OO.family, OO.class, OO.type, {
 	                            x: OO.x,
 	                            y: OO.y
-	                        }, OO.angle, OO.angleSign, OO.size, OO.hinge = 'normal', OO.thick, OO.value, load); // true indicates this is a load, so to ignore the params size and thickness
+	                        }, OO.angle, OO.angleSign, OO.size, OO.hinge || 'normal', OO.thick, OO.value, load); // true indicates this is a load, so to ignore the params size and thickness
 	                        obj.limit = OO.limit;
 	                        //console.log("obj.limit? ", obj.limit);
 	                        OBJDATA.push(obj);
@@ -6429,6 +6457,7 @@
                 reportRoom += '<div>\n';
                 let switchNumber = 0;
                 let plugNumber = 0;
+                let roomTarget;
                 let lampNumber = 0;
                 for (let k in OBJDATA) {
                     if (OBJDATA[k].class === 'energy') {
@@ -6663,7 +6692,7 @@
             });
 
             document.getElementById('extension-floorplanner-wallWidth').addEventListener("input", function(event) {
-                let sliderValue = this.value;
+                let sliderValue = Number(this.value);
                 //console.log("sliderValue before: ", sliderValue);
 
                 if (sliderValue > 20 - rotation_snappyness && sliderValue < 20 + rotation_snappyness) {
@@ -6810,7 +6839,7 @@
             });
 
             document.getElementById('extension-floorplanner-doorWindowWidth').addEventListener("input", function() {
-                let sliderValue = this.value;
+                let sliderValue = Number(this.value);
                 let objTarget = binder.obj;
                 let wallBind = floorplanEditor.rayCastingWalls(objTarget, WALLS);
                 if (wallBind.length > 1) {
@@ -6878,7 +6907,7 @@
                     box_info_el.innerHTML = 'Selection mode';
                 }
                 //document.getElementById('extension-floorplanner-labelBox').textContent = "Your text";
-                document.getElementById('extension-floorplanner-labelBox').value == '';
+                document.getElementById('extension-floorplanner-labelBox').value = '';
                 /*
 			document.getElementById('extension-floorplanner-labelBox').style.color = "#333333";
 			document.getElementById('extension-floorplanner-labelBox').style.fontSize = "15px";
@@ -6895,7 +6924,7 @@
                 action = 0;
 
                 //document.getElementById('extension-floorplanner-labelBox').textContent = "Your text";
-                document.getElementById('extension-floorplanner-labelBox').value == '';
+                document.getElementById('extension-floorplanner-labelBox').value = '';
                 document.getElementById('extension-floorplanner-labelBox').style.color = "#333333";
                 document.getElementById('extension-floorplanner-labelBox').style.fontSize = "15px";
                 document.getElementById('extension-floorplanner-text-size-slider').value = 15;
@@ -7039,6 +7068,11 @@
             });
 
 
+            // Older versions could store the prefix never, once or multiple times
+            function room_color_id(color) {
+                return 'extension-floorplanner-' + String(color).replaceAll('extension-floorplanner-', '');
+            }
+
             function change_room_background() {
                 document.querySelector('#extension-floorplanner-roomTools').style.display = 'none';
                 panel_el.style.display = 'block';
@@ -7049,9 +7083,10 @@
                 //console.log("roomIndex: ", id);
                 //COLOR
                 let data = document.querySelector('#extension-floorplanner-roomBackground').value;
-                ROOM[id].color = "extension-floorplanner-" + data;
+                ROOM[id].color = room_color_id(data);
                 //ROOM NAME
-                let roomName = document.querySelector('#extension-floorplanner-roomName').value;
+                const room_label_el = document.querySelector('#extension-floorplanner-roomLabel');
+                let roomName = room_label_el.selectedIndex > -1 ? room_label_el.options[room_label_el.selectedIndex].text.trim() : '';
                 if (roomName === 'None') {
                     roomName = '';
                 }
@@ -7063,7 +7098,7 @@
                 let show = document.querySelector("#extension-floorplanner-seeArea").checked;
                 ROOM[id].showSurface = show;
                 //ACTION PARAM
-                let action = document.querySelector('#extension-floorplanner-tool-root input[type=radio]:checked').value;
+                let action = document.querySelector('#extension-floorplanner-tool-root input[name=roomAction]:checked').value;
                 ROOM[id].action = action;
                 if (action === 'sub') {
                     ROOM[id].color = 'hatch';
@@ -7105,9 +7140,10 @@
                 rib();
                 mode = "select_mode";
                 panel_el.style.display = 'block';
+                floorplanSave();
             });
 
-            let textEditorColorBtn = document.querySelectorAll('.extension-floorplanner-textEditorColor');
+            let textEditorColorBtn = document.querySelectorAll('.extension-floorplanner-textEditorColor, #extension-floorplanner-textToLayer .textEditorColor');
             for (let k = 0; k < textEditorColorBtn.length; k++) {
                 textEditorColorBtn[k].addEventListener('click', function() {
                     document.getElementById('extension-floorplanner-labelBox').style.color = this.style.color;
@@ -7159,7 +7195,7 @@
                 dropdownMenu[k].addEventListener("click", function() {
                     let selText = this.textContent;
                     // TODO: is parents van jquery?
-                    document.querySelector(this).closest('.extension-floorplanner-btn-group').querySelector('.extension-floorplanner-dropdown-toggle').innerHTML = selText + ' <span class="caret"></span>';
+                    this.closest('.extension-floorplanner-btn-group').querySelector('.extension-floorplanner-dropdown-toggle').innerHTML = selText + ' <span class="caret"></span>';
                     if (selText != 'None') document.querySelector('#extension-floorplanner-roomName').value = selText;
                     else document.querySelector('#extension-floorplanner-roomName').value = '';
                 });
@@ -7856,7 +7892,7 @@
                     !document.webkitFullscreenElement &&
                     !document.mozFullScreenElement &&
                     !document.msFullscreenElement) {
-                    document.querySelector('#extension-floorplanner-nofull_mode').display = 'none';
+                    document.querySelector('#extension-floorplanner-nofull_mode').style.display = 'none';
                     document.querySelector('#extension-floorplanner-full_mode').style.display = 'block';
                 }
             });
@@ -8154,7 +8190,7 @@
 
                         pushToConstruc(construc, "M " + (-sizeObj / 2) + "," + (-thickObj / 2) + " L " + (-sizeObj / 2) + "," +
                             (-thickObj / 2 - 5) + " L " + (+sizeObj / 2) + "," + (-thickObj / 2 - 5) + " L " + (+sizeObj / 2) +
-                            "," + (-thickObj / 2) + " Z", "url(#hatch)", "#494646", '');
+                            "," + (-thickObj / 2) + " Z", "url(#extension-floorplanner-hatch)", "#494646", '');
                         construc.params.resize = true;
                         construc.params.resizeLimit.width = {
                             min: 60,
@@ -9191,6 +9227,7 @@
                     OBJDATA = [];
                     ROOM = [];
                     HISTORY = [];
+                    HISTORY.index = 0;
                     wallSize = 20;
                     partitionSize = 8;
                     drag = 'off';
@@ -9269,25 +9306,24 @@
                         localStorage.setItem('extension-floorplanner-floorplans', JSON.stringify(floorplans));
                         localStorage.removeItem('extension-floorplanner-current-filename');
                         clear_floorplan(true);
+                        current_filename = null;
                         document.getElementById('extension-floorplanner-current-filename').textContent = '';
                         generate_floorplans_list();
                     }
 
-                    if (floorplans.length == 0) {
-                        //console.log("all floorplans have been deleted");
-                    } else {
-                        console.warn('cannot delete, no current_filename');
-                        //floorplans[floorplans.length-1];
-                    }
+
                     generate_floorplans_list(true);
                 }
             }
 
 
-            function save_to_floorplans() {
+            function save_to_floorplans(explicitly = false) {
+				// The first automatic save is skipped. An explicit save by the user never is.
 				if(skip_first_save_to_floorplans){
 					skip_first_save_to_floorplans = false;
-					return
+					if(explicitly == false){
+						return
+					}
 				}
                 //console.log("in save_to_floorplans. HISTORY: ", HISTORY);
                 if (HISTORY.length) {
@@ -9298,11 +9334,6 @@
 
                     svg_image.setAttribute("xmlns", "http://www.w3.org/2000/svg");
                     var svgData = svg_image.outerHTML;
-                    var preface = '<?xml version="1.0" standalone="no"?>\r\n';
-                    var svgBlob = new Blob([preface, svgData], {
-                        type: "image/svg+xml;charset=utf-8"
-                    });
-                    var svgUrl = '' + URL.createObjectURL(svgBlob);
 
                     if (current_filename == null) {
                         current_filename = prompt("Please enter the floorplan's name", "Ground floor");
@@ -9331,6 +9362,7 @@
                         document.getElementById('extension-floorplanner-plan-exists-warning').style.display = 'none';
                     }
                     localStorage.setItem('extension-floorplanner-current-filename', JSON.stringify(current_filename));
+                    document.getElementById('extension-floorplanner-current-filename').textContent = current_filename == null ? '' : current_filename;
 
                     generate_floorplans_list();
 
@@ -9362,8 +9394,13 @@
                 let copy_filename = prompt("Please enter the floorplan's name", copy_filename_suggestion);
                 //console.log("copy_filename: ", copy_filename);
                 if (copy_filename != null && copy_filename.length > 0) {
+                    if (copy_filename != current_filename && typeof floorplans[copy_filename] != 'undefined') {
+                        if (!confirm("There already is a floorplan with that name. Do you want to replace it?")) {
+                            return
+                        }
+                    }
                     current_filename = copy_filename;
-                    save_to_floorplans();
+                    save_to_floorplans(true);
                 }
             }
 
@@ -9372,6 +9409,12 @@
                 //console.log("in generate_floorplans_list. floorplanner_started,current_filename: ", floorplanner_started,current_filename);
                 floorplans_list_el.innerHTML = '';
                 let floorplans_length = Object.keys(floorplans).length;
+                // Make sure the indexes are always a neat list, otherwise a floorplan could disappear from the list after others were deleted.
+                Object.values(floorplans)
+                    .sort((a, b) => (typeof a.index == 'number' ? a.index : Infinity) - (typeof b.index == 'number' ? b.index : Infinity) || 0)
+                    .forEach((details, index) => {
+                        details.index = index;
+                    });
 
                 for (var p = 0; p < floorplans_length + 10; p++) {
 
@@ -9741,7 +9784,7 @@
                     box_info_el.innerHTML = 'Cloning an object: ' + objTarget.type;
                     //fonc_button('object_mode', objTarget.type);
 
-                    if (typeof binder.obj != 'undefined') {
+                    if (typeof binder != 'undefined' && typeof binder.obj != 'undefined') {
                         //console.log("cloner: binder.obj: ",  binder.obj);
                         //bye_binder();
                         //binder = binder.obj.cloneNode(true);
@@ -9755,7 +9798,7 @@
                         let obj = new floorplanEditor.obj2D(binder.obj.family, binder.obj.class, binder.obj.type, {
                             x: binder.obj.x + 50 + Math.floor(Math.random() * 20),
                             y: binder.obj.y + 50 + Math.floor(Math.random() * 20),
-                        }, binder.obj.angle, binder.obj.angleSign, binder.obj.size, binder.obj.hinge = 'normal', binder.obj.thick, binder.obj.value, load); // true indicates this is a load, so to ignore the params size and thickness
+                        }, binder.obj.angle, binder.obj.angleSign, binder.obj.size, binder.obj.hinge || 'normal', binder.obj.thick, binder.obj.value, load); // true indicates this is a load, so to ignore the params size and thickness
                         obj.limit = binder.obj.limit;
                         //console.log("clone obj.limit? ", obj.limit);
                         OBJDATA.push(obj);
@@ -9783,6 +9826,7 @@
 
 
                         obj.update();
+                        floorplanSave();
 
                         //bye_binder();
                         //binder = clone;
@@ -9927,6 +9971,25 @@
 
                 if (document.body.classList.contains('cups-printing')) {
                     // send svg to Candle backend to print
+                    let svg_image = get_svg();
+                    svg_image.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+                    let print_filename = 'floorplan.svg';
+                    if (current_filename != null && current_filename.length > 0) {
+                        print_filename = current_filename + '.svg';
+                    }
+                    window.API.postJson(
+                        `/extensions/floorplanner/api/ajax`, {
+                            'action': 'print',
+                            'svg': svg_image.outerHTML,
+                            'filename': print_filename
+                        }
+                    ).then((body) => {
+                        if (body.state) {
+                            console.log("floorplanner: print result: ", body.state);
+                        }
+                    }).catch((e) => {
+                        console.error("Floorplanner: error sending floorplan to printer: ", e);
+                    });
                 } else if (document.body.classList.contains('kiosk')) {
                     // heck, try to print? Or show a warning that printing is not possible from the kiosk?
                     //window.print();
@@ -10216,7 +10279,7 @@
 					console.log("floorplan_view_el.classList: ", floorplan_view_el.classList);
 					
 					//let cleaned_things = {};
-					let messy_things = {};
+					let messy_things = [];
 					for (let t = 0; t < all_things.length; t++) {
 						let thing_href = all_things[t].getAttribute('data-href');
 						//console.log("thing_href: ", thing_href);
@@ -10224,12 +10287,13 @@
 						let thing_title = all_things[t].querySelector('.floorplan-thing-title').textContent;
 						thing_title = thing_title.trim();
 						//console.log("thing_title: -->" + thing_title + "<--");
-						messy_things[thing_title] = thing_href;
+						messy_things.push({'title': thing_title, 'href': thing_href}); // things can have the same title
 					}
 					
 					//for (let t = 0; t < all_things.length; t++) {
-					Object.keys(messy_things).sort().forEach(function(thing_title) {
-						let thing_href = messy_things[thing_title];
+					messy_things.sort((a, b) => a.title.localeCompare(b.title)).forEach(function(thing_details) {
+						let thing_title = thing_details.title;
+						let thing_href = thing_details.href;
 						const css_name = 'extension-floorplanner-t-' + makeSafeForCSS(thing_href);
 						//console.log("css_name: ", css_name);
 					
@@ -10436,7 +10500,12 @@
 					floorplan_view_el.classList.remove('extension-floorplanner-edit-mode');
                     newFileModal.style.display = 'none';
                 } else {
-					event.preventDefault();
+					// Editing continues, so saving has to keep working
+					floorplanner_started = true;
+					localStorage.setItem('extension-floorplanner-currently-editing', JSON.stringify(true));
+					if(typeof event != 'undefined'){
+						event.preventDefault();
+					}
                     alert("Please create and save at least one floorplan");
                 }
                 //floorplanner_started = false;
@@ -10453,7 +10522,7 @@
                 console.log("OBJDATA:", OBJDATA);
                 console.log("WALLS:", WALLS);
                 console.log("ROOM:", ROOM);
-                if (typeof objTarget != undefined) {
+                if (typeof objTarget != 'undefined') {
                     console.log("objTarget:", objTarget);
                 }
                 console.log("binder:", binder);

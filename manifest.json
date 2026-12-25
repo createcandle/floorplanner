@@ -40,7 +40,7 @@
     }
   },
   "short_name": "Floorplanner",
-  "version": "0.0.4",
+  "version": "0.1.0",
   "web_accessible_resources": [
     "css/*.css",
     "images/*.svg",
